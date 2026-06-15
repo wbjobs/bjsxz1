@@ -244,6 +244,10 @@ async function init() {
   let { list: nspList } = await listFn({ pageSize: 10000000000 });
   nspList.forEach(function (v) {
     createApnsObj(v);
+    // Backward compatibility: derive status from offline if status is missing
+    if (!v.status) {
+      v.status = v.offline === 'on' ? 'offline' : 'off';
+    }
     nspObj[v.key] = v;
   });
 }
