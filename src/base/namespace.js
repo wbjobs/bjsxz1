@@ -35,10 +35,11 @@ const redis_t_a_r_s = config.redis_total_all_room_set_prefix;
 const redis_t_i_r_c_s = config.redis_total_ios_room_client_set_prefix;
 const redis_t_a_r_c_s = config.redis_total_android_room_client_set_prefix;
 const redis_p_m_i = config.redis_push_msg_id_prefix;
+const redis_a_l_s = config.redis_apns_load_status_prefix;
 
 const USER_ROOM_PREFIX_REG = new RegExp('^' + config.user_room_prefix, 'i');//判断是否是用户类型的房间
 
-const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline';
+const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline room_apns_map';
 const nspKList = nspKeys.split(/\s+/);
 const apnsKeys = 'name apns_env apns_expiration apns_topic apns_dev_cert apns_dev_key apns_production_cert apns_production_key del token_key token_keyId token_teamId';
 const nspObj = {};
@@ -246,7 +247,7 @@ async function getFn(key) {
   let vList = await _redis.hmget(redis_n_s + key, nspKList);
   let nsp = {};
   nspKList.forEach(function (k, index) {
-    if (k == 'apns_list' && vList[index]) {
+    if ((k == 'apns_list' || k == 'room_apns_map') && vList[index]) {
       nsp[k] = JSON.parse(vList[index]);
     } else {
       nsp[k] = vList[index];
@@ -372,6 +373,7 @@ async function delFn(key, flushAll) {
   if (flushAll === true) {
     await _redis.zrem(redis_n_k_z, key);
     await _redis.del(redis_n_s + key);
+    await _redis.del(redis_a_l_s + key);
 
     delete nspObj[key];
     _redis_pub.publish(nspDelChannel, key);
@@ -428,10 +430,28 @@ async function saveFn(nsp) {
     delete nsp.apns_list;
   }
 
+  let room_apns_map;
+  if (_util.isObject(nsp.room_apns_map)) {
+    let stored_arr = await _redis.hmget(redis_n_s + nsp.key, 'room_apns_map');
+    let stored = stored_arr[0];
+    try { stored = JSON.parse(stored); } catch (e) { stored = {}; }
+    if (!_util.isObject(stored)) stored = {};
+    Object.keys(nsp.room_apns_map).forEach(function (room) {
+      let name = nsp.room_apns_map[room];
+      if (name === '' || name === null || name === undefined) { delete stored[room]; }
+      else { stored[room] = name; }
+    });
+    room_apns_map = stored;
+    nsp.room_apns_map = JSON.stringify(stored);
+  } else {
+    delete nsp.room_apns_map;
+  }
+
   nsp.update_date = Date.now();
   await _redis.hmset(redis_n_s + nsp.key, nsp);
 
   nsp.apns_list = apns_list;
+  if (room_apns_map !== undefined) nsp.room_apns_map = room_apns_map;
   _saveFn(nsp);
 
   _redis_pub.publish(nspSaveChannel, JSON.stringify(nsp));

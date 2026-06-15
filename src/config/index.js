@@ -118,6 +118,7 @@ function defaultConfig() {
     redis_home_broadcast_channel: 'home_broadcast',                           //发送消息时触发redis的订阅频道
     user_room_prefix: 'user_',                                                //用户类型的房间名前缀
     room_prefix: 'room_',                                                     //房间名前缀,只是做验证防止非法用户名，保持到redis时已经去除，作用不大
+    redis_apns_load_status_prefix: 'apns_load_s_',                            //保存每个命名空间下每套apns在各worker进程的加载状态,hash field为 <apnsName>@<workerId>
 
   }
 }

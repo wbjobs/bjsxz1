@@ -19,6 +19,7 @@ const apn = require('apn');
 const log4js = require('log4js');
 const redisFactory = require('../util/redis-factory');
 const namespace = require('../base/namespace');
+const { resolveApns } = require('./apns-resolver');
 
 
 const redis_p_m_t_l = config.redis_push_message_temp_list_prefix;
@@ -28,11 +29,13 @@ const redis_t_a_r_c_s = config.redis_total_android_room_client_set_prefix;
 const redis_p_a_s = config.redis_push_ack_set_prefix;
 const redis_a_u_m_l = config.redis_android_unread_message_list;
 const redis_t_i_r_c_s = config.redis_total_ios_room_client_set_prefix;
+const redis_a_l_s = config.redis_apns_load_status_prefix;
 
 const logger = log4js.getLogger('worker_message');
 const _redis = redisFactory.getInstance(true);
 const apnProviders = {};
 const resultSeparator = '  >>>>  ';
+const WORKER_ID = (argv.n || 'na');
 
 
 setTimeout(function () {
@@ -52,11 +55,19 @@ function init() {
       delete apnProviders[providerKey];
     }
 
-    provider = createApnProvider(apns);
-
-    apnProviders[providerKey] = provider;
+    let built = createApnProvider(apns);
+    apnProviders[providerKey] = built.provider;
+    writeApnsLoadStatus(nspKey, apns.name, built.error);
   });
   postMessage();
+}
+
+function writeApnsLoadStatus(nspKey, apnsName, error) {
+  _redis.hset(
+    redis_a_l_s + nspKey,
+    apnsName + '@' + WORKER_ID,
+    JSON.stringify({ ok: !error, error: error || null, ts: Date.now() })
+  ).catch(function (e) { logger.error('write apns load status err ' + e); });
 }
 
 function createApnProvider(apns) {
@@ -74,13 +85,15 @@ function createApnProvider(apns) {
   }
 
   let provider;
+  let error = null;
   try {
     provider = new apn.Provider(providerConfig);
   } catch (e) {
+    error = '' + e;
     logger.error('create apns provider error ' + e);
   }
 
-  return provider;
+  return { provider: provider, error: error };
 }
 
 
@@ -133,30 +146,18 @@ async function _postMessage(msgId) {
 }
 
 async function postForIOS(msg) {
-  let nspConfig = namespace.data[msg.namespace];
   let nspAndRoom = msg.namespace + '_' + msg.room;
   let apnsResult = '';
 
-  let apnsConfig = null;
-  let apnProvider = null;
-  if (!msg.apnsName) {
-    if (namespace.data['/'] && namespace.data['/'].apnsObj && namespace.data['/'].apnsObj['default']) {
-      apnsConfig = namespace.data['/'].apnsObj['default'];
-      apnProvider = apnProviders['/-default'];
-      apnsResult += 'apnsEnv:' + apnsConfig.apns_env + '  ';
-    } else {
-      return await _redis.hmset(redis_p_m_i + msg.id, { result: 'no default apns' });
-    }
-  } else if (nspConfig && msg.apnsName && nspConfig.apnsObj[msg.apnsName]) {
-    apnsConfig = nspConfig.apnsObj[msg.apnsName];
-    apnProvider = apnProviders[msg.namespace + '-' + msg.apnsName];
-    apnsResult += 'apnsEnv:' + apnsConfig.apns_env + '  ';
-  } else {
-    return await _redis.hmset(redis_p_m_i + msg.id, { result: 'apnsName:' + msg.apnsName + ' not exists' });
+  const resolved = resolveApns(msg, namespace.data, apnProviders);
+  if (!resolved) {
+    return await _redis.hmset(redis_p_m_i + msg.id, { result: 'no apns matched' });
   }
+  let { nspKey, apnsName, providerKey, apnsConfig, apnProvider } = resolved;
+  apnsResult += 'apnsEnv:' + apnsConfig.apns_env + '  ';
 
   if (!apnProvider) {
-    logger.error('no apns provider namespace: ' + msg.namespace + '  apnsName:' + msg.apnsName);
+    logger.error('no apns provider namespace: ' + nspKey + '  apnsName:' + apnsName);
     return await _redis.hmset(redis_p_m_i + msg.id, { result: 'apnProvider not exists' });
   }
 
@@ -199,10 +200,10 @@ async function postForIOS(msg) {
       if (e.error) {//如果连接出错就断开重连,仅此一次
         logger.error('push msg to apns error:' + (e.error && e.error.message));
         apnProvider.shutdown();
-        delete apnProviders[msg.apnsName];
-        apnProvider = createApnProvider(apnsConfig);
+        delete apnProviders[providerKey];
+        apnProvider = createApnProvider(apnsConfig).provider;
         if (apnProvider) {
-          apnProviders[msg.apnsName] = apnProvider;
+          apnProviders[providerKey] = apnProvider;
           try {
             await sendMsgToApns(iosClient.device_token, apsPayload, apnsConfig, apnProvider);
             apnsSuccessCount++;

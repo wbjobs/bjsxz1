@@ -5,6 +5,7 @@ const transferService = require('./transfer');
 const pushService = require('./push');
 const clientService = require('../base/client');
 const namespaceService = require('../base/namespace');
+const apnsStatusService = require('./apns-status');
 
 
 
@@ -37,6 +38,8 @@ module.exports = function (router) {
   router.post('/api/auth/namespace/save', nspUpdate);
   router.post('/api/admin/clear-legacy-client', clearLegacyClient);
   router.get('/api/auth/namespace/current-message-stat', currentMessageStat);
+  router.get('/api/auth/namespace/apns-status', apnsStatus);
+  router.get('/api/admin/namespace/apns-status', apnsStatusAdmin);
 }
 
 
@@ -140,4 +143,12 @@ async function clearLegacyClient(ctx, next) {
 
 async function currentMessageStat(ctx, next) {
   ctx.body = await reportOnlineService.currentMessageStat(ctx.state.namespace);
+}
+
+async function apnsStatus(ctx, next) {
+  ctx.body = await apnsStatusService.status(ctx.state.namespace);
+}
+
+async function apnsStatusAdmin(ctx, next) {
+  ctx.body = await apnsStatusService.status(ctx.query.key);
 }
