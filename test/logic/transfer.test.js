@@ -97,4 +97,91 @@ describe('Transfer Logic', function () {
       expect(targetExists).to.equal(0);
     });
   });
+
+  describe('execute', function () {
+    it('should add SIDs to target room and write migration record', async function () {
+      const transfer = require('../../src/logic/transfer');
+      const result = await transfer.execute(redis, redis, {
+        namespace: '/demo',
+        sourceRooms: ['room_a'],
+        targetRoom: 'room_c',
+        type: 'join',
+      });
+
+      expect(result.transferId).to.be.a('string').with.length.greaterThan(0);
+      expect(result.clientCount).to.equal(3);
+      expect(result.iosClientCount).to.equal(1);
+      expect(result.androidClientCount).to.equal(1);
+      expect(result.userCount).to.equal(2);
+      expect(result.status).to.equal('executed');
+
+      // Verify target room now has the SIDs
+      const members = await redis.smembers('t_r_c_s_{/demo_room_c}');
+      expect(members).to.have.length(3);
+      expect(members).to.include.members(['sid1', 'sid2', 'sid3']);
+
+      // Verify iOS set
+      const iosMembers = await redis.smembers('t_i_r_c_s_{/demo_room_c}');
+      expect(iosMembers).to.include('sid1');
+
+      // Verify Android set
+      const androidMembers = await redis.smembers('t_a_r_c_s_{/demo_room_c}');
+      expect(androidMembers).to.include('sid2');
+
+      // Verify migration record exists
+      const record = await redis.hgetall('transfer_record_' + result.transferId);
+      expect(record.namespace).to.equal('/demo');
+      expect(record.type).to.equal('join');
+      expect(record.status).to.equal('executed');
+      expect(record.targetRoom).to.equal('room_c');
+
+      const affectedSids = JSON.parse(record.affectedSids);
+      expect(affectedSids).to.have.length(3);
+
+      // Verify TTL was set
+      const ttl = await redis.ttl('transfer_record_' + result.transferId);
+      expect(ttl).to.be.greaterThan(0);
+    });
+
+    it('should remove SIDs from target room for leave type', async function () {
+      // Pre-populate target room with SIDs
+      await redis.sadd('t_r_c_s_{/demo_room_c}', 'sid1', 'sid2', 'sid3');
+      await redis.sadd('t_i_r_c_s_{/demo_room_c}', 'sid1');
+
+      const transfer = require('../../src/logic/transfer');
+      const result = await transfer.execute(redis, redis, {
+        namespace: '/demo',
+        sourceRooms: ['room_a'],
+        targetRoom: 'room_c',
+        type: 'leave',
+      });
+
+      expect(result.status).to.equal('executed');
+
+      // Verify SIDs were removed from target room
+      const members = await redis.smembers('t_r_c_s_{/demo_room_c}');
+      expect(members).to.have.length(0);
+
+      // Verify record type is leave
+      const record = await redis.hgetall('transfer_record_' + result.transferId);
+      expect(record.type).to.equal('leave');
+    });
+
+    it('should update t_c_a_r_s_ per-client keys', async function () {
+      const transfer = require('../../src/logic/transfer');
+      await transfer.execute(redis, redis, {
+        namespace: '/demo',
+        sourceRooms: ['room_a'],
+        targetRoom: 'room_c',
+        type: 'join',
+      });
+
+      // Each affected SID should have room_c in their client room set
+      const sid1Rooms = await redis.smembers('t_c_a_r_s_sid1');
+      expect(sid1Rooms).to.include('room_c');
+
+      const sid2Rooms = await redis.smembers('t_c_a_r_s_sid2');
+      expect(sid2Rooms).to.include('room_c');
+    });
+  });
 });
