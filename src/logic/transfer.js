@@ -57,28 +57,37 @@ async function transferFn(data) {
   }
   let nspAndRoom = data.namespace + '_' + data.targetRoom;
 
-  let allList = await _redis.sunion(data.sourceRooms.map(function (item) {
-    return redis_t_r_c_s + '{' + data.namespace + '_' + item + '}';
-  }));
-  if (Array.isArray(allList) && allList.length > 0) {
-    await _redis[data.type == 'join' ? 'sadd' : 'srem'](redis_t_r_c_s + '{' + nspAndRoom + '}', allList);
+  let affected = await collectAffected(_redis, data);
+  let cmd = data.type == 'join' ? 'sadd' : 'srem';
+
+  if (affected.allSids.length > 0) {
+    await _redis[cmd](redis_t_r_c_s + '{' + nspAndRoom + '}', affected.allSids);
+  }
+  if (affected.iosSids.length > 0) {
+    await _redis[cmd](redis_t_i_r_c_s + '{' + nspAndRoom + '}', affected.iosSids);
+  }
+  if (affected.androidSids.length > 0) {
+    await _redis[cmd](redis_t_a_r_c_s + '{' + nspAndRoom + '}', affected.androidSids);
   }
 
-  let iosList = await _redis.sunion(data.sourceRooms.map(function (item) {
-    return redis_t_i_r_c_s + '{' + data.namespace + '_' + item + '}';
-  }));
-  if (Array.isArray(iosList) && iosList.length > 0) {
-    await _redis[data.type == 'join' ? 'sadd' : 'srem'](redis_t_i_r_c_s + '{' + nspAndRoom + '}', iosList);
+  // Update per-client historical room sets (new behavior — fixes missing t_c_a_r_s_ update)
+  const BATCH_SIZE = 1000;
+  for (let i = 0; i < affected.allSids.length; i += BATCH_SIZE) {
+    const batch = affected.allSids.slice(i, i + BATCH_SIZE);
+    let multi = _redis.multi();
+    for (const sid of batch) {
+      multi = multi[cmd]('t_c_a_r_s_' + sid, data.targetRoom);
+    }
+    await multi.exec();
   }
 
-  let androidList = await _redis.sunion(data.sourceRooms.map(function (item) {
-    return redis_t_a_r_c_s + '{' + data.namespace + '_' + item + '}';
+  redis_pub.publish(redis_r_t_c, JSON.stringify({
+    action: 'execute',
+    namespace: data.namespace,
+    type: data.type,
+    sourceRooms: data.sourceRooms,
+    targetRoom: data.targetRoom,
   }));
-  if (Array.isArray(androidList) && androidList.length > 0) {
-    await _redis[data.type == 'join' ? 'sadd' : 'srem'](redis_t_a_r_c_s + '{' + nspAndRoom + '}', androidList);
-  }
-
-  redis_pub.publish(redis_r_t_c, JSON.stringify(data));
 
 }
 

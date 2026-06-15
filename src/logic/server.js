@@ -5,8 +5,9 @@ const transferService = require('./transfer');
 const pushService = require('./push');
 const clientService = require('../base/client');
 const namespaceService = require('../base/namespace');
-
-
+const redisFactory = require('../util/redis-factory');
+const _redis = redisFactory.getInstance(true);
+const _redis_pub = redisFactory.getInstance();
 
 module.exports = function (router) {
 
@@ -17,6 +18,9 @@ module.exports = function (router) {
   router.get('/api/auth/report/online', reportOnline);
 
   router.post('/api/auth/transfer', transfer);
+  router.post('/api/auth/transfer/preview', transferPreview);
+  router.post('/api/auth/transfer/execute', transferExecute);
+  router.post('/api/auth/transfer/rollback', transferRollback);
 
   router.post('/api/auth/client', client);
   router.post('/api/auth/room-apns', roomApns);
@@ -140,4 +144,18 @@ async function clearLegacyClient(ctx, next) {
 
 async function currentMessageStat(ctx, next) {
   ctx.body = await reportOnlineService.currentMessageStat(ctx.state.namespace);
+}
+
+async function transferPreview(ctx, next) {
+  ctx.request.body.namespace = ctx.state.namespace;
+  ctx.body = await transferService.preview(_redis, ctx.request.body);
+}
+
+async function transferExecute(ctx, next) {
+  ctx.request.body.namespace = ctx.state.namespace;
+  ctx.body = await transferService.execute(_redis, _redis_pub, ctx.request.body);
+}
+
+async function transferRollback(ctx, next) {
+  ctx.body = await transferService.rollback(_redis, _redis_pub, ctx.request.body);
 }
