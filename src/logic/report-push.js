@@ -32,6 +32,21 @@ async function getFn(data) {
     apiError.throw('this id not exists');
   }
 
+  //userIds 直发消息:跨各 user_<id> 房间聚合回执(无 __ack 种子)
+  if (hpushmsg.userIds) {
+    if (data.ackDetail) {
+      let rooms = JSON.parse(hpushmsg.userIds).map(function (id) { return config.user_room_prefix + id; });
+      hpushmsg.ackIOSDetail = await aggregateAckDetail(hpushmsg.namespace, rooms, 'ios', data.id);
+      hpushmsg.ackAndroidDetail = await aggregateAckDetail(hpushmsg.namespace, rooms, 'android', data.id);
+      hpushmsg.ackWebDetail = await aggregateAckDetail(hpushmsg.namespace, rooms, 'web', data.id);
+    } else {
+      hpushmsg.ackAndroidDetail = [];
+      hpushmsg.ackIOSDetail = [];
+      hpushmsg.ackWebDetail = [];
+    }
+    return hpushmsg;
+  }
+
   let nspAndRoom = hpushmsg.namespace + '_' + hpushmsg.room;
   let ackIOSKey = redis_p_a_s + 'ios_{' + nspAndRoom + '}_' + data.id;
   let ackWebKey = redis_p_a_s + 'web_{' + nspAndRoom + '}_' + data.id;
@@ -69,6 +84,25 @@ async function getFn(data) {
   }
 
   return hpushmsg;
+}
+
+//跨多个 user_<id> 房间聚合某平台的回执集合:超阈值返回 ['$$'],否则合并明细并剔除 __ack
+async function aggregateAckDetail(nsp, rooms, platform, id) {
+  let total = 0;
+  for (let i = 0; i < rooms.length; i++) {
+    total += await _redis.scard(redis_p_a_s + platform + '_{' + nsp + '_' + rooms[i] + '}_' + id);
+  }
+  if (total >= config.report_push_ack_detail_max_limit) {
+    return ['$$'];
+  }
+  let members = [];
+  for (let i = 0; i < rooms.length; i++) {
+    let m = await _redis.smembers(redis_p_a_s + platform + '_{' + nsp + '_' + rooms[i] + '}_' + id);
+    for (let k = 0; k < m.length; k++) {
+      if (m[k] !== '__ack') members.push(m[k]);
+    }
+  }
+  return members;
 }
 
 async function listFn(data) {

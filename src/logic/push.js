@@ -5,6 +5,7 @@ const apiError = require('../util/api-error');
 const redisFactory = require('../util/redis-factory');
 const namespace = require('../base/namespace');
 const _util = require('../util/util');
+const pushTarget = require('./push-target');
 
 const logger = log4js.getLogger('push');
 
@@ -17,7 +18,7 @@ const redis_h_b_c = config.redis_home_broadcast_channel;
 const redis_m_s_m = config.redis_message_stat_minute_prefix;
 const redis_m_s_h = config.redis_message_stat_hour_prefix;
 const redis_m_s_d = config.redis_message_stat_day_prefix;
-const pushKList = 'namespace room except pushData apnsName leaveMessage extra from expire';
+const pushKList = 'namespace room userIds except pushData apnsName leaveMessage extra from expire';
 
 const _redis = redisFactory.getInstance(true);
 const homeBroadcastPub = redisFactory.getInstance();
@@ -37,11 +38,31 @@ async function pushFn(data) {
 
   if (!data.namespace) {
     apiError.throw('namespace can not be empty');
+  }
+
+  //room 与 userIds 互斥(二选一)
+  pushTarget.assertExclusive(data.room, data.userIds);
+
+  let isUserIds = data.userIds != null;
+  let rooms;
+  if (isUserIds) {
+    let resolved = pushTarget.resolveUserRooms(data.userIds, {
+      userIdMaxLength: config.userid_max_length,
+      keyReg: key_reg,
+      maxLimit: config.push_userids_max_limit,
+      userRoomPrefix: config.user_room_prefix
+    });
+    data.userIds = resolved.userIds;
+    rooms = resolved.rooms;
   } else if (!data.room) {
     apiError.throw('room can not be empty');
   } else if (data.room.length > config.room_max_length || !key_reg.test(data.room)) {
-    apiError.throw('room invalid')
-  } else if (!data.pushData || typeof data.pushData != 'object') {
+    apiError.throw('room invalid');
+  } else {
+    rooms = [data.room];
+  }
+
+  if (!data.pushData || typeof data.pushData != 'object') {
     apiError.throw('pushData can not be empty and must be an Object');
   } else if (data.except && typeof data.except != 'string') {
     apiError.throw('except must be string');
@@ -71,26 +92,32 @@ async function pushFn(data) {
   }
 
   //初始化数据
-  let nspAndRoom = data.namespace + '_' + data.room;
   let hsetKey = await _redis.incr(redis_p_m_u);
   data.expire = Math.min((data.expire || config.push_message_expire), config.push_message_max_expire);
   data.id = hsetKey;
   data.sendDate = nowDate.getTime();
   data.ackCount = data.ackIOSCount = data.ackAndroidCount = data.onlineClientCount = 0;
 
-  //存储消息
-  await _redis.multi().hmset(redis_p_m_i + hsetKey, Object.assign({}, data, { pushData: JSON.stringify(data.pushData) }))
+  //存储消息(userIds 直发时存 userIds 串,不写 room)
+  let storeData = Object.assign({}, data, { pushData: JSON.stringify(data.pushData) });
+  if (isUserIds) {
+    storeData.userIds = JSON.stringify(data.userIds);
+  }
+  await _redis.multi().hmset(redis_p_m_i + hsetKey, storeData)
     .expire(redis_p_m_i + hsetKey, data.expire * 3600).exec();
   //存储消息ID到系统消息ID列表中
   await _redis.multi().lpush(redis_p_m_l + data.namespace, hsetKey)
     .ltrim(redis_p_m_l + data.namespace, 0, config.push_message_list_max_limit - 1).exec();
-  //初始化确认消息回执的客户的集合
-  let androidAckKey = redis_p_a_s + 'android_{' + nspAndRoom + '}_' + hsetKey;
-  await _redis.multi().sadd(androidAckKey, '__ack').expire(androidAckKey, data.expire * 3600).exec();
-  let iosAckKey = redis_p_a_s + 'ios_{' + nspAndRoom + '}_' + hsetKey;
-  await _redis.multi().sadd(iosAckKey, '__ack').expire(iosAckKey, data.expire * 3600).exec();
-  let webAckKey = redis_p_a_s + 'web_{' + nspAndRoom + '}_' + hsetKey;
-  await _redis.multi().sadd(webAckKey, '__ack').expire(webAckKey, data.expire * 3600).exec();
+  //初始化确认消息回执的客户的集合(userIds 直发懒创建,首次 ackPush 时再 sadd)
+  if (!isUserIds) {
+    let nspAndRoom = data.namespace + '_' + data.room;
+    let androidAckKey = redis_p_a_s + 'android_{' + nspAndRoom + '}_' + hsetKey;
+    await _redis.multi().sadd(androidAckKey, '__ack').expire(androidAckKey, data.expire * 3600).exec();
+    let iosAckKey = redis_p_a_s + 'ios_{' + nspAndRoom + '}_' + hsetKey;
+    await _redis.multi().sadd(iosAckKey, '__ack').expire(iosAckKey, data.expire * 3600).exec();
+    let webAckKey = redis_p_a_s + 'web_{' + nspAndRoom + '}_' + hsetKey;
+    await _redis.multi().sadd(webAckKey, '__ack').expire(webAckKey, data.expire * 3600).exec();
+  }
   //更新消息统计信息
   await _updateStat(data.namespace, nowDate);
 
@@ -112,7 +139,7 @@ async function pushFn(data) {
     delete publishData.pushData.apsData;
     let chn = redis_h_b_c + '_' + data.namespace;
     let msg = JSON.stringify([publishData, {
-      rooms: [data.room],
+      rooms: rooms,
       except: data.except
     }]);
     homeBroadcastPub.publish(chn, msg);

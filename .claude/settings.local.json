@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node --test test/push-target.test.js)",
+      "Bash(node -c src/logic/push-target.js)",
+      "Bash(node -c src/logic/push.js)",
+      "Bash(node -c src/socket/server.js)",
+      "Bash(node -c src/worker/message.js)",
+      "Bash(node -c src/logic/report-push.js)",
+      "Bash(npm test:*)"
+    ]
+  }
+}

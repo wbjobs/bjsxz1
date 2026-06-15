@@ -91,14 +91,16 @@ async function connectionListener(socket) {
     if (!data || !data.id) return;
 
     let msgKey = redis_p_m_i + data.id;
-    _redis.hmget(msgKey, ['namespace', 'room'], function (err, result) {
+    _redis.hmget(msgKey, ['namespace', 'room', 'userIds'], function (err, result) {
       if (err) return;
 
       if (!result || result.length <= 0) return;
 
       let platform = socket.handshake.platform;
       if (platform == 'android' || platform == 'ios' || platform == 'web') {
-        let ackKey = redis_p_a_s + platform + '_{' + result[0] + '_' + result[1] + '}_' + data.id;
+        //userIds 直发消息:回执按连接自身的 user_<userid> 维度记录(懒创建集合)
+        let room = result[2] ? config.user_room_prefix + socket.handshake.userid : result[1];
+        let ackKey = redis_p_a_s + platform + '_{' + result[0] + '_' + room + '}_' + data.id;
         _redis.sadd(ackKey, socket.id, function (err, result) {
           if (err) return;
 

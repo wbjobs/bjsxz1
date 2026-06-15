@@ -114,6 +114,29 @@ async function _postMessage(msgId) {
   } catch (e) {
     logger.error('pushData parse err ' + e);
   }
+
+  //userIds 直发:循环每个 user_<id> 房间,做与单房间相同的 Android 未读写入
+  if (msg.userIds) {
+    let userIds = JSON.parse(msg.userIds);
+    for (let u = 0; u < userIds.length; u++) {
+      let room = config.user_room_prefix + userIds[u];
+      let nspAndRoom = msg.namespace + '_' + room;
+      let androidAckKey = redis_p_a_s + 'android_{' + nspAndRoom + '}_' + msgId;
+      let androidClientList = await _redis.sdiff(redis_t_a_r_c_s + '{' + nspAndRoom + '}', androidAckKey);
+      for (let j = 0; j < androidClientList.length; j++) {
+        let clientId = androidClientList[j];
+        let androidClient = await _redis.hgetall(redis_c_h + clientId);
+        if (androidClient.leaveMessage == 'false') break;
+        let unreadKey = redis_a_u_m_l + androidClientList[j];
+        await _redis.multi().lpush(unreadKey, msgId)
+          .ltrim(unreadKey, 0, config.android_unread_message_list_max_limit - 1)
+          .expire(unreadKey, msg.expire * 3600).exec();
+      }
+    }
+    await postForIOS(msg);
+    return;
+  }
+
   let nspAndRoom = msg.namespace + '_' + msg.room;
 
   let androidAckKey = redis_p_a_s + 'android_{' + nspAndRoom + '}_' + msgId;
@@ -134,7 +157,6 @@ async function _postMessage(msgId) {
 
 async function postForIOS(msg) {
   let nspConfig = namespace.data[msg.namespace];
-  let nspAndRoom = msg.namespace + '_' + msg.room;
   let apnsResult = '';
 
   let apnsConfig = null;
@@ -171,56 +193,62 @@ async function postForIOS(msg) {
     apsPayload.aps.alert = config.apns_aps_alert;
   }
 
-  let iosAckKey = redis_p_a_s + 'ios_{' + nspAndRoom + '}_' + msg.id;
-  let iosClientList = await _redis.sdiff(redis_t_i_r_c_s + '{' + nspAndRoom + '}', iosAckKey);
+  //room 推送为单房间;userIds 直发循环各 user_<id> 房间,逐房间发送 APNs
+  let rooms = msg.userIds ? JSON.parse(msg.userIds).map(function (id) { return config.user_room_prefix + id; }) : [msg.room];
   let apnsCount = apnsSuccessCount = 0;
-  for (var i = 0; i < iosClientList.length; i++) {
-    let clientId = iosClientList[i];
-    let iosClient = await _redis.hgetall(redis_c_h + clientId);
+  for (let r = 0; r < rooms.length; r++) {
+    let room = rooms[r];
+    let nspAndRoom = msg.namespace + '_' + room;
+    let iosAckKey = redis_p_a_s + 'ios_{' + nspAndRoom + '}_' + msg.id;
+    let iosClientList = await _redis.sdiff(redis_t_i_r_c_s + '{' + nspAndRoom + '}', iosAckKey);
+    for (var i = 0; i < iosClientList.length; i++) {
+      let clientId = iosClientList[i];
+      let iosClient = await _redis.hgetall(redis_c_h + clientId);
 
-    if (iosClient.leaveMessage == 'false') {
-      apnsResult += resultSeparator + 'clientId:' + clientId + ' leaveMessage is false';
-      continue;
-    }
-    if (!iosClient.device_token) {
-      apnsResult += resultSeparator + 'clientId:' + clientId + ' device_token is empty';
-      continue;
-    }
-    if (iosClient.no_send_apns && iosClient.no_send_apns.indexOf(msg.room) != -1) {
-      apnsResult += resultSeparator + 'clientId:' + clientId + ' room:' + msg.room + 'in no_send_apns';
-      continue;
-    }
+      if (iosClient.leaveMessage == 'false') {
+        apnsResult += resultSeparator + 'clientId:' + clientId + ' leaveMessage is false';
+        continue;
+      }
+      if (!iosClient.device_token) {
+        apnsResult += resultSeparator + 'clientId:' + clientId + ' device_token is empty';
+        continue;
+      }
+      if (iosClient.no_send_apns && iosClient.no_send_apns.indexOf(room) != -1) {
+        apnsResult += resultSeparator + 'clientId:' + clientId + ' room:' + room + 'in no_send_apns';
+        continue;
+      }
 
-    try {
-      apnsCount++;
-      await sendMsgToApns(iosClient.device_token, apsPayload, apnsConfig, apnProvider);
-      apnsSuccessCount++;
-    } catch (e) {
-      if (e.error) {//如果连接出错就断开重连,仅此一次
-        logger.error('push msg to apns error:' + (e.error && e.error.message));
-        apnProvider.shutdown();
-        delete apnProviders[msg.apnsName];
-        apnProvider = createApnProvider(apnsConfig);
-        if (apnProvider) {
-          apnProviders[msg.apnsName] = apnProvider;
-          try {
-            await sendMsgToApns(iosClient.device_token, apsPayload, apnsConfig, apnProvider);
-            apnsSuccessCount++;
-          } catch (e) {
-            if (e.error) {//如果还失败就没有办法了
-              logger.error('push msg to apns fail over: ' + (e.error && e.error.message));
-              apnsResult += resultSeparator + 'connect error: ' + (e.error && e.error.message);
-            } else {
-              apnsResult += resultSeparator + 'second error: ';
-              apnsResult += await sendMsgToApnsCatch(e, clientId);
+      try {
+        apnsCount++;
+        await sendMsgToApns(iosClient.device_token, apsPayload, apnsConfig, apnProvider);
+        apnsSuccessCount++;
+      } catch (e) {
+        if (e.error) {//如果连接出错就断开重连,仅此一次
+          logger.error('push msg to apns error:' + (e.error && e.error.message));
+          apnProvider.shutdown();
+          delete apnProviders[msg.apnsName];
+          apnProvider = createApnProvider(apnsConfig);
+          if (apnProvider) {
+            apnProviders[msg.apnsName] = apnProvider;
+            try {
+              await sendMsgToApns(iosClient.device_token, apsPayload, apnsConfig, apnProvider);
+              apnsSuccessCount++;
+            } catch (e) {
+              if (e.error) {//如果还失败就没有办法了
+                logger.error('push msg to apns fail over: ' + (e.error && e.error.message));
+                apnsResult += resultSeparator + 'connect error: ' + (e.error && e.error.message);
+              } else {
+                apnsResult += resultSeparator + 'second error: ';
+                apnsResult += await sendMsgToApnsCatch(e, clientId);
+              }
             }
+          } else {
+            apnsResult += resultSeparator + 'connect error create apnProvider fail';
           }
         } else {
-          apnsResult += resultSeparator + 'connect error create apnProvider fail';
+          apnsResult += resultSeparator + 'first error: ';
+          apnsResult += await sendMsgToApnsCatch(e, clientId);
         }
-      } else {
-        apnsResult += resultSeparator + 'first error: ';
-        apnsResult += await sendMsgToApnsCatch(e, clientId);
       }
     }
   }

@@ -30,6 +30,7 @@ default: &default
   push_message_expire: 1                                                           #默认每条消息的失效时间，单位小时
   push_message_max_expire: 10                                                      #每条消息的失效时间，最大值，单位小时
   push_message_list_max_limit: 1000                                                #每个命名空间可以查看到的分页消息总数(只是用于调试或者简单查看历史推送记录)
+  push_userids_max_limit: 1000                                                     #单次 userIds 直发的用户数量上限
   report_online_list_max_limit: 1000                                               #统计在线信息时如果查看详情可以返回的最大信息数(房间名，userid，uuid)
   report_push_ack_detail_max_limit: 1000                                           #统计推送结果时可以返回的ack客户端总数
   android_unread_message_list_max_limit: 100                                       #每一个android设备可以保存未读消息总数
