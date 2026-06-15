@@ -38,7 +38,7 @@ const redis_p_m_i = config.redis_push_msg_id_prefix;
 
 const USER_ROOM_PREFIX_REG = new RegExp('^' + config.user_room_prefix, 'i');//判断是否是用户类型的房间
 
-const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline';
+const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline group_members';
 const nspKList = nspKeys.split(/\s+/);
 const apnsKeys = 'name apns_env apns_expiration apns_topic apns_dev_cert apns_dev_key apns_production_cert apns_production_key del token_key token_keyId token_teamId';
 const nspObj = {};
@@ -246,8 +246,12 @@ async function getFn(key) {
   let vList = await _redis.hmget(redis_n_s + key, nspKList);
   let nsp = {};
   nspKList.forEach(function (k, index) {
-    if (k == 'apns_list' && vList[index]) {
-      nsp[k] = JSON.parse(vList[index]);
+    if ((k == 'apns_list' || k == 'group_members') && vList[index]) {
+      try {
+        nsp[k] = JSON.parse(vList[index]);
+      } catch (e) {
+        nsp[k] = k === 'group_members' ? [] : vList[index];
+      }
     } else {
       nsp[k] = vList[index];
     }
@@ -428,10 +432,25 @@ async function saveFn(nsp) {
     delete nsp.apns_list;
   }
 
+  // Handle group_members: validate and stringify for Redis storage
+  if (Array.isArray(nsp.group_members)) {
+    // Deduplicate and filter out self-references
+    nsp.group_members = [...new Set(nsp.group_members)].filter(m => m && m !== nsp.key);
+    nsp.group_members = JSON.stringify(nsp.group_members);
+  } else {
+    delete nsp.group_members;
+  }
+
   nsp.update_date = Date.now();
   await _redis.hmset(redis_n_s + nsp.key, nsp);
 
   nsp.apns_list = apns_list;
+
+  // Restore group_members as parsed array for in-memory cache
+  if (typeof nsp.group_members === 'string') {
+    try { nsp.group_members = JSON.parse(nsp.group_members); } catch (e) { nsp.group_members = []; }
+  }
+
   _saveFn(nsp);
 
   _redis_pub.publish(nspSaveChannel, JSON.stringify(nsp));

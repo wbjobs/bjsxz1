@@ -119,5 +119,6 @@ function defaultConfig() {
     user_room_prefix: 'user_',                                                //用户类型的房间名前缀
     room_prefix: 'room_',                                                     //房间名前缀,只是做验证防止非法用户名，保持到redis时已经去除，作用不大
 
+    group_join_timeout: 10,                                                    //命名空间组接入超时时间(秒)
   }
 }
