@@ -114,8 +114,9 @@ function defaultConfig() {
     redis_android_room_client_set_prefix: 'a_r_c_s_',                         //保存单个房间下在线的android客户端集合(包括普通房间和用户类型的房间)
     redis_total_android_room_client_set_prefix: 't_a_r_c_s_',                 //保存单个房间下所有android客户端集合(包括普通房间和用户类型的房间)
 
-    redis_room_transfer_channel: 'room_transfer',                             //客户端被动进入或者离开房间时会触发redis的订阅频道   
+    redis_room_transfer_channel: 'room_transfer',                             //客户端被动进入或者离开房间时会触发redis的订阅频道
     redis_home_broadcast_channel: 'home_broadcast',                           //发送消息时触发redis的订阅频道
+    redis_maintenance_command_channel: 'maintenance_command',                 //维护模式批次通知/断开命令的订阅频道
     user_room_prefix: 'user_',                                                //用户类型的房间名前缀
     room_prefix: 'room_',                                                     //房间名前缀,只是做验证防止非法用户名，保持到redis时已经去除，作用不大
 

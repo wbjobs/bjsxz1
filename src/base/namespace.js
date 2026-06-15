@@ -38,12 +38,11 @@ const redis_p_m_i = config.redis_push_msg_id_prefix;
 
 const USER_ROOM_PREFIX_REG = new RegExp('^' + config.user_room_prefix, 'i');//判断是否是用户类型的房间
 
-const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline';
+const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline maintenance';
 const nspKList = nspKeys.split(/\s+/);
 const apnsKeys = 'name apns_env apns_expiration apns_topic apns_dev_cert apns_dev_key apns_production_cert apns_production_key del token_key token_keyId token_teamId';
 const nspObj = {};
 const apnsChangeListeners = [];
-const offlineListeners = [];
 
 const key_reg = new RegExp(config.key_reg);
 
@@ -74,7 +73,6 @@ module.exports = {
   get: getFn,
   list: listFn,
   data: nspObj,
-  addOfflineListener: addOfflineListenerFn,
   addApnsChangeListener: addApnsChangeListenerFn,
   clearRealtimeData: clearRealtimeDataFn,
   clearLegacyClient: clearLegacyClientFn,
@@ -293,6 +291,10 @@ async function listFn(data) {
     nsCount = currIndex + 1;
   }
 
+  for (let i = 0; i < nspList.length; i++) {
+    nspList[i].state = _deriveState(nspList[i]);
+  }
+
   if (data.online) {
     for (let i = 0; i < nspList.length; i++) {
       let nsp = nspList[i];
@@ -384,11 +386,13 @@ async function saveFn(nsp) {
   if (!nsp || !nsp.key) apiError.throw('key is null');
   if (nsp.key.length > config.namespace_max_length || !key_reg.test(nsp.key)) apiError.throw('namespace invalid');
   nsp = _util.pick(nsp, nspKeys);
+  if (nsp.maintenance !== undefined && nsp.maintenance !== 'on' && nsp.maintenance !== 'off') apiError.throw('maintenance invalid');
 
   let isExists = await _redis.exists(redis_n_s + nsp.key);
   if (!isExists) {
     await _redis.zadd(redis_n_k_z, 0, nsp.key);
     nsp.offline = 'off';
+    nsp.maintenance = 'off';
   }
 
   let apns_list;
@@ -446,11 +450,6 @@ function _saveFn(nsp) {
     if (k == 'key') continue;
     oldNsp[k] = nsp[k];
   }
-  if (nsp.offline == 'on') {
-    offlineListeners.forEach(function (listener) {
-      listener(nsp.key, nsp);
-    });
-  }
   createApnsObj(oldNsp);
 }
 
@@ -470,6 +469,12 @@ function createApnsObj(nsp) {
   if (!nsp.apnsObj) nsp.apnsObj = {};
 }
 
+function _deriveState(nsp) {
+  if (nsp.offline === 'on') return 'offline';
+  if (nsp.maintenance === 'on') return 'draining';
+  return 'online';
+}
+
 function addApnsChangeListenerFn(listener) {
   for (let key in nspObj) {
     let apnsList = nspObj[key].apns_list;
@@ -478,8 +483,4 @@ function addApnsChangeListenerFn(listener) {
     })
   }
   apnsChangeListeners.push(listener);
-}
-
-function addOfflineListenerFn(listener) {
-  offlineListeners.push(listener);
 }

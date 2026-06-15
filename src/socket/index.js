@@ -24,6 +24,7 @@ const _server = require('./server');
 const handshake = require('./handshake');
 //该模块只订阅消息然后触发操作，被动式
 require('./transfer');
+require('./maintenance');
 
 //启动服务器
 const server = http.Server(function (req, res) {

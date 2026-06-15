@@ -5,6 +5,8 @@ const transferService = require('./transfer');
 const pushService = require('./push');
 const clientService = require('../base/client');
 const namespaceService = require('../base/namespace');
+const maintenanceService = require('./maintenance');
+const apiError = require('../util/api-error');
 
 
 
@@ -27,6 +29,9 @@ module.exports = function (router) {
   router.get('/api/admin/namespace/flush/:key', nspFlush);
   router.post('/api/admin/namespace/save', nspSave);
   router.get('/api/admin/report/online', reportOnlineAdmin);
+  router.post('/api/admin/namespace/maintenance', nspMaintenance);
+  router.post('/api/admin/maintenance/notify', maintenanceNotify);
+  router.post('/api/admin/maintenance/disconnect', maintenanceDisconnect);
 
   router.post('/api/admin/login', login);
   router.post('/api/auth/login', login);
@@ -140,4 +145,20 @@ async function clearLegacyClient(ctx, next) {
 
 async function currentMessageStat(ctx, next) {
   ctx.body = await reportOnlineService.currentMessageStat(ctx.state.namespace);
+}
+
+
+async function nspMaintenance(ctx, next) {
+  let maintenance = ctx.request.body.maintenance;
+  if (maintenance !== 'on' && maintenance !== 'off') apiError.throw('maintenance must be on or off');
+  await namespaceService.save({ key: ctx.request.body.key, maintenance: maintenance });
+  ctx.body = {};
+}
+
+async function maintenanceNotify(ctx, next) {
+  ctx.body = await maintenanceService.notify(ctx.request.body);
+}
+
+async function maintenanceDisconnect(ctx, next) {
+  ctx.body = await maintenanceService.disconnect(ctx.request.body);
 }

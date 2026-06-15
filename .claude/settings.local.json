@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(for f:*)",
+      "Bash(do node:*)",
+      "Bash(echo \"OK  $f\")",
+      "Bash(echo \"FAIL $f\")",
+      "Bash(done)",
+      "Bash(node -e \"const c=require\\(''./src/config''\\); console.log\\(JSON.stringify\\({channel:c.redis_maintenance_command_channel, event:c.maintenance_notify_event, notifyBatch:c.maintenance_notify_batch_size, notifyInterval:c.maintenance_notify_batch_interval, disconnectBatch:c.maintenance_disconnect_batch_size, disconnectInterval:c.maintenance_disconnect_batch_interval, grace:c.maintenance_default_grace_seconds}, null, 2\\)\\)\")",
+      "Bash(node --check src/config/index.js)"
+    ]
+  }
+}

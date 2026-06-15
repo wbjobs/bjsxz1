@@ -68,20 +68,6 @@ function Adapter(nsp) {
 
   // nsp.use(handshake);
 
-  namespace.addOfflineListener(name => {
-    if (this.nsp.name != name) return;
-
-    let delay = Math.random() * (5000 + Object.keys(this.nsp.connected).length * 100);
-    setTimeout(() => {
-      Object.values(this.nsp.connected).forEach(socket => {
-        socket._force_disconnect = true;
-        socket.disconnect();
-      });
-      this.rooms = new Map();
-      this.sids = new Map();
-    }, Math.min(delay, 1000 * 60 * 5));//最长延迟5分钟
-  })
-
 }
 
 
@@ -374,7 +360,7 @@ async function delAll(self, socket) {
   //更新客户端信息
   redisMulti = redisMulti.hmset(redis_c_h + socket.id, {
     last_disconnect_time: Date.now(),
-    disconnect_reason: 'network'
+    disconnect_reason: socket._disconnect_reason || 'network'
   });
   //移除客户端坐标
   redisMulti = redisMulti.zrem(edis_u_c_g + nspName, socket.handshake.userid + '|' + socket.id);

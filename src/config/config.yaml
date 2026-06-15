@@ -36,6 +36,14 @@ default: &default
   client_legacy_expire: 240                                                        #客户端在最后一次上线之后多长时间会被服务器清除数据，单位小时
   client_push_interval: 1                                                          #客户端发起推送的时间间隔，时间单位秒
 
+  # 维护模式(graceful drain)相关配置
+  maintenance_notify_event: maintenance                                            #phase2 通知在线端准备下线时下发的事件名
+  maintenance_notify_batch_size: 100                                               #每批通知的连接数
+  maintenance_notify_batch_interval: 200                                           #通知批次之间的间隔(毫秒)
+  maintenance_disconnect_batch_size: 100                                           #每批断开的连接数
+  maintenance_disconnect_batch_interval: 200                                       #断开批次之间的间隔(毫秒)
+  maintenance_default_grace_seconds: 30                                            #advisory 事件里给客户端的默认宽限秒数
+
   room_max_length: 100
   userid_max_length: 100
   uuid_max_length: 100

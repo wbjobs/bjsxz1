@@ -34,8 +34,8 @@ async function transferFn(data) {
   let nspConfig = namespace.data[data.namespace];
   if (!nspConfig) {
     apiError.throw('this namespace lose');
-  } else if (nspConfig.offline == 'on') {
-    apiError.throw('this namespace offline');
+  } else if (nspConfig.offline == 'on' || nspConfig.maintenance == 'on') {
+    apiError.throw('this namespace offline or under maintenance');
   }
 
   if (!data.targetRoom
