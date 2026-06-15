@@ -9,6 +9,7 @@ const _util = require('../util/util');
 const logger = log4js.getLogger('socket_service');
 const _redis = redisFactory.getInstance(true);
 const pushService = require('../logic/push');
+const namespace = require('../base/namespace');
 
 const redis_p_a_s = config.redis_push_ack_set_prefix;
 const redis_p_m_i = config.redis_push_msg_id_prefix;
@@ -73,6 +74,16 @@ async function connectionListener(socket) {
     port: config.port,
     clientId: socket.id
   });
+
+  //当前命名空间为命名空间组入口时,向客户端通告组内成员,由客户端各自建立连接(独立鉴权/房间隔离/下线清理,best-effort)
+  let nspData = namespace.data[socket.nsp.name];
+  if (nspData && nspData.group === 'on' && Array.isArray(nspData.group_members)) {
+    let members = nspData.group_members.filter(function (m) {
+      let md = namespace.data[m];
+      return md && md.offline !== 'on';
+    });
+    socket.emit('group', { entry: socket.nsp.name, members: members });
+  }
 
   //进入房间
   socket.on('joinRoom', function (rooms, callback) {

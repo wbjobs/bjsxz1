@@ -38,7 +38,7 @@ const redis_p_m_i = config.redis_push_msg_id_prefix;
 
 const USER_ROOM_PREFIX_REG = new RegExp('^' + config.user_room_prefix, 'i');//判断是否是用户类型的房间
 
-const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline';
+const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline group group_members';
 const nspKList = nspKeys.split(/\s+/);
 const apnsKeys = 'name apns_env apns_expiration apns_topic apns_dev_cert apns_dev_key apns_production_cert apns_production_key del token_key token_keyId token_teamId';
 const nspObj = {};
@@ -248,6 +248,8 @@ async function getFn(key) {
   nspKList.forEach(function (k, index) {
     if (k == 'apns_list' && vList[index]) {
       nsp[k] = JSON.parse(vList[index]);
+    } else if (k == 'group_members') {
+      nsp[k] = vList[index] ? vList[index].split(',').filter(Boolean) : [];
     } else {
       nsp[k] = vList[index];
     }
@@ -389,6 +391,7 @@ async function saveFn(nsp) {
   if (!isExists) {
     await _redis.zadd(redis_n_k_z, 0, nsp.key);
     nsp.offline = 'off';
+    if (!('group' in nsp)) nsp.group = 'off';
   }
 
   let apns_list;
@@ -428,10 +431,38 @@ async function saveFn(nsp) {
     delete nsp.apns_list;
   }
 
+  // 命名空间组：成员归一化为带前导'/'的子命名空间名，校验同命名空间key规则，去重并禁止自引用
+  let group_members_arr;
+  if ('group_members' in nsp) {
+    let rawMembers = _util.isString(nsp.group_members) ? nsp.group_members.split(',') : nsp.group_members;
+    if (!Array.isArray(rawMembers)) rawMembers = [];
+    let seen = {};
+    group_members_arr = [];
+    rawMembers.forEach(function (m) {
+      if (m == null) return;
+      m = String(m).trim();
+      if (!m) return;
+      if (m.indexOf('/') !== 0) m = '/' + m;
+      if (m === '/' || m === nsp.key) apiError.throw('group member invalid: ' + m);
+      if (m.length > config.namespace_max_length || !key_reg.test(m)) apiError.throw('group member invalid: ' + m);
+      if (!seen[m]) { seen[m] = true; group_members_arr.push(m); }
+    });
+    nsp.group_members = group_members_arr.join(',');
+  }
+
+  if ('group' in nsp) {
+    nsp.group = nsp.group === 'on' ? 'on' : 'off';
+  }
+
+  if (nsp.group === 'on' && group_members_arr !== undefined && group_members_arr.length === 0) {
+    apiError.throw('group must have at least one member');
+  }
+
   nsp.update_date = Date.now();
   await _redis.hmset(redis_n_s + nsp.key, nsp);
 
   nsp.apns_list = apns_list;
+  if (group_members_arr !== undefined) nsp.group_members = group_members_arr;
   _saveFn(nsp);
 
   _redis_pub.publish(nspSaveChannel, JSON.stringify(nsp));

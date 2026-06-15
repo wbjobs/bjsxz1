@@ -1,6 +1,7 @@
 const config = require('../config');
 const redisFactory = require('../util/redis-factory');
 const _util = require('../util/util');
+const apiError = require('../util/api-error');
 
 const redis_c_s = config.redis_client_set_prefix;//保存单个命名空间下的客户端集合
 const redis_u_s = config.redis_user_set_prefix;//保存单个命名空间下的用户集合
@@ -21,6 +22,7 @@ const redis_m_s_d = config.redis_message_stat_day_prefix;
 const _redis = redisFactory.getInstance(true);
 
 exports.online = onlineFn;
+exports.groupOnline = groupOnlineFn;
 exports.currentMessageStat = currentMessageStatFn;
 
 
@@ -93,6 +95,76 @@ async function namespaceOnline(nsp, detail) {
     reportResult.user = await _redis.smembers(redis_u_s + nsp);
   }
   return reportResult;
+}
+
+/*
+ 统计命名空间组的在线信息：各成员保持独立计数，组层面做汇总。
+ 客户端数/房间数按成员求和（不同命名空间的连接 id 互不相同，不存在重复计数）；
+ 用户按同名去重（应用层 Set 并集，避免跨 slot 的 SUNION），
+ 当去重用户数可能超过 report_online_list_max_limit 时退化为求和并标记 userCountApprox。
+ 入口命名空间自身的计数单独返回，不并入组汇总。
+ */
+async function groupOnlineFn(data) {
+  data = _util.pick(data || {}, 'namespace detail');
+
+  // 延迟引用避免与 base/namespace 形成加载期循环依赖（namespace 在加载时 require 了本模块）
+  const namespace = require('../base/namespace');
+
+  let entry = data.namespace;
+  if (!entry) apiError.throw('namespace can not be empty');
+
+  let entryData = namespace.data[entry];
+  if (!entryData || entryData.group !== 'on') apiError.throw('namespace is not a group');
+
+  let members = Array.isArray(entryData.group_members) ? entryData.group_members : [];
+
+  let entryOnline = await namespaceOnline(entry, data.detail);
+
+  let memberReports = [];
+  let roomCount = 0;
+  let clientCount = 0;
+  let totalClientCount = 0;
+  let userCountSum = 0;
+  let userSet = new Set();
+  let userCountApprox = false;
+
+  for (let i = 0; i < members.length; i++) {
+    let m = members[i];
+    let md = namespace.data[m];
+    // 仅统计仍存在且未下线的成员（best-effort，与入口通告口径一致）
+    if (!md || md.offline === 'on') continue;
+
+    let report = await namespaceOnline(m, data.detail);
+    report.namespace = m;
+    memberReports.push(report);
+
+    roomCount += report.roomCount;
+    clientCount += report.clientCount;
+    totalClientCount += report.totalClientCount;
+    userCountSum += report.userCount;
+
+    if (!userCountApprox) {
+      if (userSet.size + report.userCount > config.report_online_list_max_limit) {
+        userCountApprox = true;
+      } else {
+        let users = await _redis.smembers(redis_u_s + m);
+        users.forEach(u => userSet.add(u));
+      }
+    }
+  }
+
+  let result = {
+    entry: entry,
+    entryOnline: entryOnline,
+    members: memberReports,
+    roomCount: roomCount,
+    clientCount: clientCount,
+    totalClientCount: totalClientCount,
+    userCountApprox: userCountApprox,
+    userCount: userCountApprox ? userCountSum : userSet.size
+  };
+
+  return result;
 }
 
 async function currentMessageStatFn(nsp) {

@@ -15,6 +15,7 @@ module.exports = function (router) {
   router.get('/api/auth/report/push', reportPushList);
   router.get('/api/auth/report/push/:id', reportPushGet);
   router.get('/api/auth/report/online', reportOnline);
+  router.get('/api/auth/report/group/online', reportGroupOnline);
 
   router.post('/api/auth/transfer', transfer);
 
@@ -27,6 +28,7 @@ module.exports = function (router) {
   router.get('/api/admin/namespace/flush/:key', nspFlush);
   router.post('/api/admin/namespace/save', nspSave);
   router.get('/api/admin/report/online', reportOnlineAdmin);
+  router.get('/api/admin/report/group/online', reportGroupOnlineAdmin);
 
   router.post('/api/admin/login', login);
   router.post('/api/auth/login', login);
@@ -72,6 +74,15 @@ async function reportOnline(ctx, next) {
 
 async function reportOnlineAdmin(ctx) {
   ctx.body = await reportOnlineService.online(ctx.query);
+}
+
+async function reportGroupOnline(ctx, next) {
+  ctx.query.namespace = ctx.state.namespace;
+  ctx.body = await reportOnlineService.groupOnline(ctx.query);
+}
+
+async function reportGroupOnlineAdmin(ctx) {
+  ctx.body = await reportOnlineService.groupOnline(ctx.query);
 }
 
 async function transfer(ctx, next) {
