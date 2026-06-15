@@ -32,9 +32,12 @@ module.exports = function (socket, next) {
     return next(new Error('this namespace not found'));
   }
 
-  if (nspData.offline == 'on') {
+  if (nspData.status === 'offline' || nspData.status === 'draining') {
     socket.disconnect();
-    return next(new Error('this namespace offline'));
+    var msg = nspData.status === 'draining'
+      ? 'this namespace is draining'
+      : 'this namespace offline';
+    return next(new Error(msg));
   }
 
   //uuid必填用来确定设备与服务器之间的连接
