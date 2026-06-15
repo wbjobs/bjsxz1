@@ -16,7 +16,9 @@ module.exports = function (router) {
   router.get('/api/auth/report/push/:id', reportPushGet);
   router.get('/api/auth/report/online', reportOnline);
 
+  router.post('/api/auth/transfer/preview', transferPreview);
   router.post('/api/auth/transfer', transfer);
+  router.post('/api/auth/transfer/rollback', transferRollback);
 
   router.post('/api/auth/client', client);
   router.post('/api/auth/room-apns', roomApns);
@@ -74,10 +76,19 @@ async function reportOnlineAdmin(ctx) {
   ctx.body = await reportOnlineService.online(ctx.query);
 }
 
+async function transferPreview(ctx, next) {
+  ctx.request.body.namespace = ctx.state.namespace;
+  ctx.body = await transferService.preview(ctx.request.body);
+}
+
 async function transfer(ctx, next) {
   ctx.request.body.namespace = ctx.state.namespace;
-  await transferService.transfer(ctx.request.body);
-  ctx.body = {};
+  ctx.body = await transferService.execute(ctx.request.body);
+}
+
+async function transferRollback(ctx, next) {
+  ctx.request.body.namespace = ctx.state.namespace;
+  ctx.body = await transferService.rollback(ctx.request.body);
 }
 
 async function client(ctx, next) {

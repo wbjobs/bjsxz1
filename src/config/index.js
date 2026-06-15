@@ -119,5 +119,11 @@ function defaultConfig() {
     user_room_prefix: 'user_',                                                //用户类型的房间名前缀
     room_prefix: 'room_',                                                     //房间名前缀,只是做验证防止非法用户名，保持到redis时已经去除，作用不大
 
+    //房间迁移记录(可预览/可执行/可回滚三段式)
+    redis_transfer_record_prefix: 'tf_rec_',                                  //保存单条房间迁移记录(JSON字符串,带TTL),回滚时按记录精确撤回
+    redis_transfer_record_index_prefix: 'tf_rec_z_',                          //每个命名空间下迁移记录的索引(zset,以创建时间(ms)为分数)
+    transfer_record_ttl: 604800,                                              //迁移记录保留时间(秒),默认7天,过期后无法回滚
+    transfer_record_max_per_namespace: 100,                                   //每个命名空间最多保留的迁移记录条数,超出按时间淘汰最旧的
+
   }
 }
