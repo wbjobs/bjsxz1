@@ -184,4 +184,102 @@ describe('Transfer Logic', function () {
       expect(sid2Rooms).to.include('room_c');
     });
   });
+
+  describe('rollback', function () {
+    it('should reverse a join operation', async function () {
+      const transfer = require('../../src/logic/transfer');
+
+      // First execute a join
+      const execResult = await transfer.execute(redis, redis, {
+        namespace: '/demo',
+        sourceRooms: ['room_a'],
+        targetRoom: 'room_c',
+        type: 'join',
+      });
+
+      // Verify SIDs are in target room
+      let members = await redis.smembers('t_r_c_s_{/demo_room_c}');
+      expect(members).to.have.length(3);
+
+      // Now rollback
+      const rollbackResult = await transfer.rollback(redis, redis, {
+        transferId: execResult.transferId,
+      });
+
+      expect(rollbackResult.status).to.equal('rolled_back');
+      expect(rollbackResult.transferId).to.equal(execResult.transferId);
+
+      // Verify SIDs were removed from target room
+      members = await redis.smembers('t_r_c_s_{/demo_room_c}');
+      expect(members).to.have.length(0);
+
+      // Verify t_c_a_r_s_ was reversed
+      const sid1Rooms = await redis.smembers('t_c_a_r_s_sid1');
+      expect(sid1Rooms).to.not.include('room_c');
+
+      // Verify record status updated
+      const record = await redis.hgetall('transfer_record_' + execResult.transferId);
+      expect(record.status).to.equal('rolled_back');
+    });
+
+    it('should reverse a leave operation', async function () {
+      // Pre-populate target room
+      await redis.sadd('t_r_c_s_{/demo_room_c}', 'sid1', 'sid2', 'sid3');
+
+      const transfer = require('../../src/logic/transfer');
+
+      // Execute a leave (removes SIDs from target room)
+      const execResult = await transfer.execute(redis, redis, {
+        namespace: '/demo',
+        sourceRooms: ['room_a'],
+        targetRoom: 'room_c',
+        type: 'leave',
+      });
+
+      let members = await redis.smembers('t_r_c_s_{/demo_room_c}');
+      expect(members).to.have.length(0);
+
+      // Rollback the leave (should re-add SIDs to target room)
+      const rollbackResult = await transfer.rollback(redis, redis, {
+        transferId: execResult.transferId,
+      });
+
+      expect(rollbackResult.status).to.equal('rolled_back');
+
+      members = await redis.smembers('t_r_c_s_{/demo_room_c}');
+      expect(members).to.have.length(3);
+      expect(members).to.include.members(['sid1', 'sid2', 'sid3']);
+    });
+
+    it('should reject rollback of already rolled-back record', async function () {
+      const transfer = require('../../src/logic/transfer');
+
+      const execResult = await transfer.execute(redis, redis, {
+        namespace: '/demo',
+        sourceRooms: ['room_a'],
+        targetRoom: 'room_c',
+        type: 'join',
+      });
+
+      await transfer.rollback(redis, redis, { transferId: execResult.transferId });
+
+      try {
+        await transfer.rollback(redis, redis, { transferId: execResult.transferId });
+        expect.fail('should have thrown');
+      } catch (e) {
+        expect(e.message).to.include('already rolled back');
+      }
+    });
+
+    it('should reject rollback of non-existent transferId', async function () {
+      const transfer = require('../../src/logic/transfer');
+
+      try {
+        await transfer.rollback(redis, redis, { transferId: 'nonexistent' });
+        expect.fail('should have thrown');
+      } catch (e) {
+        expect(e.message).to.include('transfer record not found');
+      }
+    });
+  });
 });

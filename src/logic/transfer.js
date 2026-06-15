@@ -255,3 +255,90 @@ async function execute(redis, redisPub, data) {
 
 exports.execute = execute;
 
+async function rollback(redis, redisPub, data) {
+  if (!data.transferId) {
+    apiError.throw('transferId can not be empty');
+  }
+
+  const recordKey = redis_transfer_record_prefix + data.transferId;
+  const record = await redis.hgetall(recordKey);
+
+  if (!record || !record.namespace) {
+    apiError.throw('transfer record not found or expired');
+  }
+  if (record.status === 'rolled_back') {
+    apiError.throw('transfer already rolled back');
+  }
+
+  const namespace = record.namespace;
+  const type = record.type;
+  const targetRoom = record.targetRoom;
+  const affectedSids = JSON.parse(record.affectedSids || '[]');
+  const iosSids = JSON.parse(record.iosSids || '[]');
+  const androidSids = JSON.parse(record.androidSids || '[]');
+  const sourceRooms = JSON.parse(record.sourceRooms || '[]');
+
+  // Reverse the command: join -> srem, leave -> sadd
+  const cmd = type === 'join' ? 'srem' : 'sadd';
+  const nspAndRoom = namespace + '_' + targetRoom;
+  const BATCH_SIZE = 1000;
+
+  // Reverse total client sets
+  if (affectedSids.length > 0) {
+    for (let i = 0; i < affectedSids.length; i += BATCH_SIZE) {
+      const batch = affectedSids.slice(i, i + BATCH_SIZE);
+      let multi = redis.multi();
+      multi = multi[cmd](redis_t_r_c_s + '{' + nspAndRoom + '}', batch);
+      await multi.exec();
+    }
+  }
+
+  if (iosSids.length > 0) {
+    for (let i = 0; i < iosSids.length; i += BATCH_SIZE) {
+      const batch = iosSids.slice(i, i + BATCH_SIZE);
+      let multi = redis.multi();
+      multi = multi[cmd](redis_t_i_r_c_s + '{' + nspAndRoom + '}', batch);
+      await multi.exec();
+    }
+  }
+
+  if (androidSids.length > 0) {
+    for (let i = 0; i < androidSids.length; i += BATCH_SIZE) {
+      const batch = androidSids.slice(i, i + BATCH_SIZE);
+      let multi = redis.multi();
+      multi = multi[cmd](redis_t_a_r_c_s + '{' + nspAndRoom + '}', batch);
+      await multi.exec();
+    }
+  }
+
+  // Reverse per-client historical room sets
+  for (let i = 0; i < affectedSids.length; i += BATCH_SIZE) {
+    const batch = affectedSids.slice(i, i + BATCH_SIZE);
+    let multi = redis.multi();
+    for (const sid of batch) {
+      multi = multi[cmd]('t_c_a_r_s_' + sid, targetRoom);
+    }
+    await multi.exec();
+  }
+
+  // Update record status
+  await redis.hset(recordKey, 'status', 'rolled_back');
+
+  // Publish rollback to socket layer
+  redisPub.publish(redis_r_t_c, JSON.stringify({
+    action: 'rollback',
+    transferId: data.transferId,
+    namespace: namespace,
+    type: type,
+    sourceRooms: sourceRooms,
+    targetRoom: targetRoom,
+  }));
+
+  return {
+    transferId: data.transferId,
+    status: 'rolled_back',
+  };
+}
+
+exports.rollback = rollback;
+
