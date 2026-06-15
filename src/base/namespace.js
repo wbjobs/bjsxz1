@@ -38,12 +38,13 @@ const redis_p_m_i = config.redis_push_msg_id_prefix;
 
 const USER_ROOM_PREFIX_REG = new RegExp('^' + config.user_room_prefix, 'i');//判断是否是用户类型的房间
 
-const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline';
+const nspKeys = 'key name connect_callback disconnect_callback auth_passwd apns_list update_date client_ip callback_auth offline status';
 const nspKList = nspKeys.split(/\s+/);
 const apnsKeys = 'name apns_env apns_expiration apns_topic apns_dev_cert apns_dev_key apns_production_cert apns_production_key del token_key token_keyId token_teamId';
 const nspObj = {};
 const apnsChangeListeners = [];
 const offlineListeners = [];
+const drainingListeners = [];
 
 const key_reg = new RegExp(config.key_reg);
 
@@ -74,7 +75,11 @@ module.exports = {
   get: getFn,
   list: listFn,
   data: nspObj,
+  drain: drainFn,
+  setStatus: setStatusFn,
+  getStatus: getStatusFn,
   addOfflineListener: addOfflineListenerFn,
+  addDrainingListener: addDrainingListenerFn,
   addApnsChangeListener: addApnsChangeListenerFn,
   clearRealtimeData: clearRealtimeDataFn,
   clearLegacyClient: clearLegacyClientFn,
@@ -88,8 +93,9 @@ async function clearRealtimeDataFn(nspName) {
   if (!nspName) apiError.throw('can not find key');
   if (nspName.indexOf('/') != 0) nspName = '/' + nspName;
 
-  let offline = await _redis.hmget(redis_n_s + nspName, 'offline');
-  if (offline[0] !== 'on') apiError.throw('namespace must be set offline on');
+  let statusArr = await _redis.hmget(redis_n_s + nspName, 'status');
+  let status = statusArr[0] || 'off';
+  if (status !== 'offline') apiError.throw('namespace must be set to offline status');
 
   let redisMulti = redis_db.multi();
 
@@ -154,8 +160,9 @@ async function clearLegacyClientFn(nspName) {
   if (!nspName) apiError.throw('can not find key');
   if (nspName.indexOf('/') != 0) nspName = '/' + nspName;
 
-  let offline = await _redis.hmget(redis_n_s + nspName, 'offline');
-  if (offline[0] !== 'on') apiError.throw('namespace must be set offline on');
+  let statusArr = await _redis.hmget(redis_n_s + nspName, 'status');
+  let status = statusArr[0] || 'off';
+  if (status !== 'offline') apiError.throw('namespace must be set to offline status');
 
 
   let legacy = Math.floor((Date.now() - config.client_legacy_expire * 3600 * 1000) / (3600 * 1000));
@@ -308,8 +315,9 @@ async function delFn(key, flushAll) {
   if (!key) apiError.throw('can not find key');
   if (key.indexOf('/') != 0) key = '/' + key;
 
-  let offline = await _redis.hmget(redis_n_s + key, 'offline');
-  if (offline[0] !== 'on') apiError.throw('namespace must be set offline on');
+  let statusArr = await _redis.hmget(redis_n_s + key, 'status');
+  let status = statusArr[0] || 'off';
+  if (status !== 'offline') apiError.throw('namespace must be set to offline status');
 
   await clearRealtimeDataFn(key);
 
@@ -389,6 +397,7 @@ async function saveFn(nsp) {
   if (!isExists) {
     await _redis.zadd(redis_n_k_z, 0, nsp.key);
     nsp.offline = 'off';
+    nsp.status = 'off';
   }
 
   let apns_list;
@@ -429,6 +438,22 @@ async function saveFn(nsp) {
   }
 
   nsp.update_date = Date.now();
+
+  // Dual-write: sync status <-> offline
+  if (nsp.status && !nsp.offline) {
+    nsp.offline = nsp.status === 'offline' ? 'on' : 'off';
+  } else if (nsp.offline && !nsp.status) {
+    nsp.status = nsp.offline === 'on' ? 'offline' : 'off';
+  } else if (nsp.status) {
+    nsp.offline = nsp.status === 'offline' ? 'on' : 'off';
+  }
+  // If status not provided in this save, keep existing status unchanged
+  if (!nsp.status) {
+    let existingStatus = await _redis.hmget(redis_n_s + nsp.key, 'status');
+    nsp.status = existingStatus[0] || (nsp.offline === 'on' ? 'offline' : 'off');
+    nsp.offline = nsp.status === 'offline' ? 'on' : 'off';
+  }
+
   await _redis.hmset(redis_n_s + nsp.key, nsp);
 
   nsp.apns_list = apns_list;
@@ -446,8 +471,17 @@ function _saveFn(nsp) {
     if (k == 'key') continue;
     oldNsp[k] = nsp[k];
   }
-  if (nsp.offline == 'on') {
+  // Backward compatibility: if status is missing, derive from offline
+  if (!oldNsp.status) {
+    oldNsp.status = oldNsp.offline === 'on' ? 'offline' : 'off';
+  }
+  if (nsp.status === 'offline') {
     offlineListeners.forEach(function (listener) {
+      listener(nsp.key, nsp);
+    });
+  }
+  if (nsp.status === 'draining') {
+    drainingListeners.forEach(function (listener) {
       listener(nsp.key, nsp);
     });
   }
@@ -482,4 +516,109 @@ function addApnsChangeListenerFn(listener) {
 
 function addOfflineListenerFn(listener) {
   offlineListeners.push(listener);
+}
+
+function addDrainingListenerFn(listener) {
+  drainingListeners.push(listener);
+}
+
+/**
+ * Set namespace status with state transition validation.
+ * Used by drain/set-offline/set-online admin APIs.
+ */
+async function setStatusFn(key, newStatus, options) {
+  if (!key) apiError.throw('key is null');
+  if (key.indexOf('/') != 0) key = '/' + key;
+
+  let nspData = nspObj[key];
+  if (!nspData) apiError.throw('namespace not found');
+
+  let currentStatus = nspData.status || (nspData.offline === 'on' ? 'offline' : 'off');
+
+  // Validate transitions
+  let validTransitions = {
+    'off': ['draining', 'offline'],
+    'draining': ['offline', 'off'],
+    'offline': ['off']
+  };
+
+  if (!validTransitions[currentStatus] || !validTransitions[currentStatus].includes(newStatus)) {
+    apiError.throw('invalid status transition from ' + currentStatus + ' to ' + newStatus);
+  }
+
+  let offline = newStatus === 'offline' ? 'on' : 'off';
+  await _redis.hmset(redis_n_s + key, { status: newStatus, offline: offline });
+
+  // Update in-memory cache directly so listeners see the correct state
+  nspObj[key] = nspObj[key] || {};
+  nspObj[key].status = newStatus;
+  nspObj[key].offline = offline;
+
+  // Publish to nsp_save so all nodes update their cache and trigger listeners
+  let fullNsp = await getFn(key);
+  fullNsp.status = newStatus;
+  fullNsp.offline = offline;
+  _saveFn(fullNsp);
+  _redis_pub.publish(nspSaveChannel, JSON.stringify(fullNsp));
+
+  return fullNsp;
+}
+
+/**
+ * Enter draining mode: reject new connections and broadcast drain command to socket nodes.
+ */
+async function drainFn(key, batchSize, batchInterval) {
+  if (!key) apiError.throw('key is null');
+  if (key.indexOf('/') != 0) key = '/' + key;
+  if (!batchSize || batchSize < 1) apiError.throw('batch_size must be a positive number');
+  if (!batchInterval || batchInterval < 0) apiError.throw('batch_interval must be a non-negative number');
+
+  let nspData = nspObj[key];
+  if (!nspData) apiError.throw('namespace not found');
+
+  let currentStatus = nspData.status || (nspData.offline === 'on' ? 'offline' : 'off');
+  if (currentStatus !== 'off') {
+    apiError.throw('namespace must be in off status to start draining, current: ' + currentStatus);
+  }
+
+  // Get current connection count before draining
+  let clientCount = await _redis.scard(redis_c_s + key);
+
+  // Set status to draining
+  await setStatusFn(key, 'draining');
+
+  // Publish drain command to socket nodes
+  _redis_pub.publish(config.redis_nsp_drain_channel, JSON.stringify({
+    key: key,
+    batch_size: batchSize,
+    batch_interval: batchInterval
+  }));
+
+  return {
+    status: 'draining',
+    connected_before: clientCount
+  };
+}
+
+/**
+ * Get namespace maintenance status including drain progress.
+ */
+async function getStatusFn(key) {
+  if (!key) apiError.throw('key is null');
+  if (key.indexOf('/') != 0) key = '/' + key;
+
+  let nspData = nspObj[key];
+  if (!nspData) apiError.throw('namespace not found');
+
+  let currentStatus = nspData.status || (nspData.offline === 'on' ? 'offline' : 'off');
+  let clientCount = await _redis.scard(redis_c_s + key);
+
+  let result = {
+    namespace: key,
+    status: currentStatus,
+    offline: nspData.offline || 'off',
+    connected_remaining: clientCount
+  };
+
+  return result;
 }
