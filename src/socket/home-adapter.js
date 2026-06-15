@@ -71,10 +71,15 @@ function Adapter(nsp) {
   namespace.addOfflineListener(name => {
     if (this.nsp.name != name) return;
 
+    // Only trigger for full offline (status === 'offline'), not draining
+    let nsp = namespace.data[name];
+    if (!nsp || nsp.status !== 'offline') return;
+
     let delay = Math.random() * (5000 + Object.keys(this.nsp.connected).length * 100);
     setTimeout(() => {
       Object.values(this.nsp.connected).forEach(socket => {
         socket._force_disconnect = true;
+        socket._disconnect_reason = 'maintenance';
         socket.disconnect();
       });
       this.rooms = new Map();
@@ -316,8 +321,12 @@ async function _del(self, socket, room) {
 Adapter.prototype.delAll = async function (socket, fn) {
   const nspName = socket.nsp.name;
   //如果所属命名空间数据有问题直接中断执行
-  //socket._force_disconnect 为 true 的连接为服务器强制中断的连接，这是不需要考虑命名空间的数据，强制下线
-  if ((nspName == '/' || !namespace.data[nspName] || namespace.data[nspName].offline == 'on') && socket._force_disconnect !== true) {
+  //socket._force_disconnect 为 true 的连接为服务器强制中断的连接，不需要考虑命名空间的数据，强制下线
+  //draining 状态下正常走清理流程（触发 disconnect_callback、更新 Redis）
+  //只有 offline 状态或命名空间不存在时才跳过清理
+  var nsp = namespace.data[nspName];
+  var skipCleanup = (nspName == '/' || !nsp || nsp.status === 'offline') && socket._force_disconnect !== true;
+  if (skipCleanup) {
     fn && fn();
     return;
   }
@@ -427,7 +436,8 @@ async function delAll(self, socket) {
         namespace: nspName
       },
       body: {
-        query: socket.handshake.query
+        query: socket.handshake.query,
+        reason: socket._disconnect_reason || 'network'
       }
     }, function (err, response, body) {
       //....
