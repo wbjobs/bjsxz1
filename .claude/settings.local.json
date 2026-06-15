@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git -C /e/claudeCoding/my-worktrees/bjsxz1-2/qwen-bench-bjsxz1-2-qwen-20260615-123913 rev-parse --show-toplevel)",
+      "Bash(node -e \"const fs=require\\(''fs''\\);const lines=fs.readFileSync\\(''src/config/index.js'',''utf8''\\).split\\(''\\\\n''\\);console.log\\(JSON.stringify\\(lines[116]\\)\\);console.log\\(JSON.stringify\\(lines[117]\\)\\)\")",
+      "Bash(node -e \":*)",
+      "Bash(node -e \"const c = require\\(''./src/config''\\); console.log\\(c.redis_nsp_drain_channel\\)\")",
+      "Bash(npm install:*)",
+      "Bash(node -e \"const ns = require\\(''./src/base/namespace''\\); console.log\\(''drain:'', typeof ns.drain\\); console.log\\(''setStatus:'', typeof ns.setStatus\\); console.log\\(''getStatus:'', typeof ns.getStatus\\);\")",
+      "Read(//tmp/claude/E--claudeCoding-my-worktrees-bjsxz1-2-qwen-bench-bjsxz1-2-qwen-20260615-123913/d11d7478-f72c-4cdc-bdb7-f53c56f0c7f5/tasks/**)",
+      "Read(//e/tmp/**)",
+      "Bash(node:*)"
+    ]
+  }
+}
