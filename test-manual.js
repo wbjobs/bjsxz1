@@ -48,7 +48,7 @@ async function run() {
 
     // 2. Dual-write check in Redis
     console.log('\n2. Verify dual-write in Redis');
-    let redisData = await redis.hgetall('p_nsp_s_' + TEST_KEY);
+    let redisData = await redis.hgetall(config.redis_namespace_set_prefix + TEST_KEY);
     assert(redisData.status === 'off', 'Redis status should be off');
     assert(redisData.offline === 'off', 'Redis offline should be off');
 
@@ -61,7 +61,7 @@ async function run() {
     assert(nsp.status === 'draining', 'in-memory status should be draining, got: ' + nsp.status);
     assert(nsp.offline === 'off', 'in-memory offline should be off during draining, got: ' + nsp.offline);
 
-    redisData = await redis.hgetall('p_nsp_s_' + TEST_KEY);
+    redisData = await redis.hgetall(config.redis_namespace_set_prefix + TEST_KEY);
     assert(redisData.status === 'draining', 'Redis status should be draining');
     assert(redisData.offline === 'off', 'Redis offline should be off during draining');
 
@@ -82,7 +82,7 @@ async function run() {
     assert(nsp.status === 'offline', 'in-memory status should be offline, got: ' + nsp.status);
     assert(nsp.offline === 'on', 'in-memory offline should be on, got: ' + nsp.offline);
 
-    redisData = await redis.hgetall('p_nsp_s_' + TEST_KEY);
+    redisData = await redis.hgetall(config.redis_namespace_set_prefix + TEST_KEY);
     assert(redisData.status === 'offline', 'Redis status should be offline');
     assert(redisData.offline === 'on', 'Redis offline should be on');
 
@@ -129,8 +129,8 @@ async function run() {
   console.log('\n=== Results: ' + passed + ' passed, ' + failed + ' failed ===');
 
   // Clean up Redis
-  try { await redis.del('p_nsp_s_' + TEST_KEY); } catch (e) {}
-  try { await redis.zrem('p_nsp_z_', TEST_KEY); } catch (e) {}
+  try { await redis.del(config.redis_namespace_set_prefix + TEST_KEY); } catch (e) {}
+  try { await redis.zrem(config.redis_namespace_key_z, TEST_KEY); } catch (e) {}
 
   process.exit(failed > 0 ? 1 : 0);
 }
