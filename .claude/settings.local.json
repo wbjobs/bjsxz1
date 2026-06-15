@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install:*)",
+      "Bash(npx mocha:*)",
+      "Bash(python3 -c \":*)",
+      "Bash(python -c \":*)",
+      "Bash(timeout 20 bash -c 'while [ ! -s \"\"C:/Users/Lenovo/AppData/Local/Temp/claude/E--claudeCoding-my-worktrees-bjsxz1-4-qwen-bench-bjsxz1-4-qwen-20260615-123913/18eab79c-8848-473b-9e6b-4fa42c66cfa0/tasks/bp7cc15ba.output\"\" ]; do sleep 2; done; cat \"\"C:/Users/Lenovo/AppData/Local/Temp/claude/E--claudeCoding-my-worktrees-bjsxz1-4-qwen-bench-bjsxz1-4-qwen-20260615-123913/18eab79c-8848-473b-9e6b-4fa42c66cfa0/tasks/bp7cc15ba.output\"\"')"
+    ]
+  }
+}
