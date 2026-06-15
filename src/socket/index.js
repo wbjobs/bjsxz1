@@ -60,4 +60,49 @@ parentNsp.createChild = function (name) {
   return nsp;
 }
 
+// Subscribe to nsp_drain channel for maintenance mode batch disconnect
+const drainController = require('./drain-controller');
+const _drainSub = require('../util/redis-factory').getInstance();
+const _drainNspSub = require('../util/redis-factory').getInstance();
 
+_drainSub.subscribe(config.redis_nsp_drain_channel, function (err) {
+  if (err) console.error('nsp_drain subscribe error:', err);
+});
+
+_drainSub.on('message', function (channel, msg) {
+  if (channel !== config.redis_nsp_drain_channel) return;
+
+  try {
+    var data = JSON.parse(msg);
+    var nspName = data.key;
+    var nsp = global._ipush_ioApp.nsps[nspName];
+
+    if (!nsp || Object.keys(nsp.connected).length === 0) {
+      return; // No connections on this node for this namespace
+    }
+
+    drainController.startDrain(nsp, data.batch_size, data.batch_interval);
+  } catch (e) {
+    console.error('nsp_drain handler error:', e);
+  }
+});
+
+// Listen for nsp_save to cancel drain when status changes back to 'off'
+const _namespaceModule = require('../base/namespace');
+
+// Subscribe to nsp_save to cancel drain controller when namespace goes back online
+_drainNspSub.subscribe('nsp_save', function (err) {
+  if (err) console.error('nsp_save drain-cancel subscribe error:', err);
+});
+
+_drainNspSub.on('message', function (channel, msg) {
+  if (channel !== 'nsp_save') return;
+  try {
+    var nsp = JSON.parse(msg);
+    if (nsp.status !== 'draining') {
+      drainController.cancelDrain(nsp.key);
+    }
+  } catch (e) {
+    // Ignore parse errors
+  }
+});
