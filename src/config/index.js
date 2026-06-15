@@ -93,6 +93,7 @@ function defaultConfig() {
     redis_room_user_set_prefix: 'r_u_s_',                                     //保存单个房间下的用户集合
     redis_push_message_list_prefix: 'msg_l_',                                 //保存每个命名空间下推送消息的id数组(根据push_message_list_max_limit保存有限的id)
     redis_push_message_temp_list_prefix: 'msg_temp_l_',                       //临时保存所有命名空间下推送的消息id列表,post_worker会通过redis的消息队列把对于的消息取出来进行处理
+    redis_room_message_log_prefix: 'room_msg_z_',                             //保存单个房间下推送消息id的有序集合(score=消息id),用于断线补拉,需要hash tag落到单一实例
     redis_push_ack_set_prefix: 'ack_s_',                                      //保存推送确认报告的设备ID集合
     redis_push_msg_uuid: 'msg_uuid_int',                                      //保存消息自增id
     redis_client_hash_prefix: 'c_h_',                                         //保存单个客户端的信息

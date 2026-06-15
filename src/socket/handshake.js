@@ -85,6 +85,16 @@ module.exports = function (socket, next) {
   socket.handshake.userid = userid;
   socket.handshake.platform = platform;
 
+  //可选的断线补拉游标: 客户端最后一次确认收到的消息ID。提供且合法时,连接成功后服务器会补发该房间内更新的未确认消息
+  let lastMsgId = query.lastMsgId;
+  if (lastMsgId !== undefined && lastMsgId !== '') {
+    if (/^\d+$/.test(lastMsgId)) {
+      socket.handshake.lastMsgId = parseInt(lastMsgId, 10);
+    } else {
+      logger.warn('lastMsgId invalid, skip catchup ' + lastMsgId);
+    }
+  }
+
 
 
   let newId = nspName + '#' + userid + '#' + platform + '-' + uuid;

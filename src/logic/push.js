@@ -13,6 +13,7 @@ const redis_p_m_l = config.redis_push_message_list_prefix;
 const redis_p_a_s = config.redis_push_ack_set_prefix;
 const redis_p_m_u = config.redis_push_msg_uuid;
 const redis_p_m_t_l = config.redis_push_message_temp_list_prefix;
+const redis_r_m_l = config.redis_room_message_log_prefix;
 const redis_h_b_c = config.redis_home_broadcast_channel;
 const redis_m_s_m = config.redis_message_stat_minute_prefix;
 const redis_m_s_h = config.redis_message_stat_hour_prefix;
@@ -94,8 +95,14 @@ async function pushFn(data) {
   //更新消息统计信息
   await _updateStat(data.namespace, nowDate);
 
-  //将推送消息放到消息队列中
+  //将推送消息ID写入对应房间的有序集合(score=消息ID),供web/ios/android客户端断线补拉,只保留最新的N条
+  //同时把消息ID放入离线推送队列,worker会据此向未确认的ios设备发送APNs
   if (data.leaveMessage) {
+    let roomLogKey = redis_r_m_l + '{' + nspAndRoom + '}';
+    await _redis.multi().zadd(roomLogKey, hsetKey, hsetKey)
+      .zremrangebyrank(roomLogKey, 0, -(config.room_message_log_max_limit + 1))
+      .expire(roomLogKey, config.push_message_max_expire * 3600).exec();
+
     setTimeout(function () {
       _redis.lpush(redis_p_m_t_l, hsetKey, function (err) {
         if (err) {

@@ -33,6 +33,8 @@ default: &default
   report_online_list_max_limit: 1000                                               #统计在线信息时如果查看详情可以返回的最大信息数(房间名，userid，uuid)
   report_push_ack_detail_max_limit: 1000                                           #统计推送结果时可以返回的ack客户端总数
   android_unread_message_list_max_limit: 100                                       #每一个android设备可以保存未读消息总数
+  room_message_log_max_limit: 200                                                  #每个房间断线补拉日志保存的最大消息id数(只保留最新的N条)
+  catchup_message_max_limit: 200                                                   #单次断线补拉返回给客户端的最大消息总数
   client_legacy_expire: 240                                                        #客户端在最后一次上线之后多长时间会被服务器清除数据，单位小时
   client_push_interval: 1                                                          #客户端发起推送的时间间隔，时间单位秒
 

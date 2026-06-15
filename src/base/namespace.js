@@ -35,6 +35,7 @@ const redis_t_a_r_s = config.redis_total_all_room_set_prefix;
 const redis_t_i_r_c_s = config.redis_total_ios_room_client_set_prefix;
 const redis_t_a_r_c_s = config.redis_total_android_room_client_set_prefix;
 const redis_p_m_i = config.redis_push_msg_id_prefix;
+const redis_r_m_l = config.redis_room_message_log_prefix;
 
 const USER_ROOM_PREFIX_REG = new RegExp('^' + config.user_room_prefix, 'i');//判断是否是用户类型的房间
 
@@ -136,6 +137,7 @@ async function clearRealtimeDataFn(nspName) {
     redisMulti = redisMulti.del(redis_i_r_c_s + '{' + nspAndRoom + '}');
     redisMulti = redisMulti.del(redis_a_r_c_s + '{' + nspAndRoom + '}');
     redisMulti = redisMulti.del(redis_r_u_s + nspAndRoom);
+    redisMulti = redisMulti.del(redis_r_m_l + '{' + nspAndRoom + '}');
   });
   redisMulti = redisMulti.del(redis_r_s + nspName);
 
@@ -320,6 +322,7 @@ async function delFn(key, flushAll) {
     redisMulti = redisMulti.del(redis_t_r_c_s + '{' + nspAndRoom + '}');
     redisMulti = redisMulti.del(redis_t_i_r_c_s + '{' + nspAndRoom + '}');
     redisMulti = redisMulti.del(redis_t_a_r_c_s + '{' + nspAndRoom + '}');
+    redisMulti = redisMulti.del(redis_r_m_l + '{' + nspAndRoom + '}');
   });
   redisMulti = redisMulti.del(redis_t_a_r_s + key);
 

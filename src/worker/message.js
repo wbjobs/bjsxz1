@@ -24,9 +24,7 @@ const namespace = require('../base/namespace');
 const redis_p_m_t_l = config.redis_push_message_temp_list_prefix;
 const redis_p_m_i = config.redis_push_msg_id_prefix;
 const redis_c_h = config.redis_client_hash_prefix;
-const redis_t_a_r_c_s = config.redis_total_android_room_client_set_prefix;
 const redis_p_a_s = config.redis_push_ack_set_prefix;
-const redis_a_u_m_l = config.redis_android_unread_message_list;
 const redis_t_i_r_c_s = config.redis_total_ios_room_client_set_prefix;
 
 const logger = log4js.getLogger('worker_message');
@@ -113,19 +111,6 @@ async function _postMessage(msgId) {
     msg.pushData = JSON.parse(msg.pushData);
   } catch (e) {
     logger.error('pushData parse err ' + e);
-  }
-  let nspAndRoom = msg.namespace + '_' + msg.room;
-
-  let androidAckKey = redis_p_a_s + 'android_{' + nspAndRoom + '}_' + msgId;
-  let androidClientList = await _redis.sdiff(redis_t_a_r_c_s + '{' + nspAndRoom + '}', androidAckKey);
-  for (let j = 0; j < androidClientList.length; j++) {
-    let clientId = androidClientList[j];
-    let androidClient = await _redis.hgetall(redis_c_h + clientId);
-    if (androidClient.leaveMessage == 'false') break;
-    let unreadKey = redis_a_u_m_l + androidClientList[j];
-    await _redis.multi().lpush(unreadKey, msgId)
-      .ltrim(unreadKey, 0, config.android_unread_message_list_max_limit - 1)
-    expire(unreadKey, msg.expire * 3600).exec();
   }
 
   await postForIOS(msg);

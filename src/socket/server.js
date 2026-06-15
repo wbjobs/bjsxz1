@@ -12,7 +12,7 @@ const pushService = require('../logic/push');
 
 const redis_p_a_s = config.redis_push_ack_set_prefix;
 const redis_p_m_i = config.redis_push_msg_id_prefix;
-const redis_a_u_m_l = config.redis_android_unread_message_list;
+const redis_r_m_l = config.redis_room_message_log_prefix;
 const redis_c_h = config.redis_client_hash_prefix;
 const redis_t_c_s_s = config.redis_total_client_sort_set_prefix;
 
@@ -39,32 +39,24 @@ async function connectionListener(socket) {
 
   }
 
-  //如果是android平台则发送离线消息列表
-  if (socket.handshake.platform == 'android') {
-    try {
-      await offlineMessage(socket);
-    } catch (e) {
-      logger.error('offlineMessage socket: ' + socket.id + ' fail \n' + e);
+  //自动将该客户端添加到对应的用户类型的房间中,并加入上游服务器返回的房间列表
+  let userRoomName = config.user_room_prefix + socket.handshake.userid;
+  try {
+    await joinRoomsAsync(socket, [userRoomName]);
+
+    if (Array.isArray(socket.handshake.rooms)) {
+      await joinRoomsAsync(socket, socket.handshake.rooms);
+      delete socket.handshake.rooms;
     }
+  } catch (e) {
+    logger.error('join room on connect socket: ' + socket.id + ' fail \n' + e);
   }
 
-  //自动将该客户端添加到对应的用户类型的房间中
-  let userRoomName = config.user_room_prefix + socket.handshake.userid;
-  joinOrleaveRoomFn(socket, [userRoomName], true, function (result) {
-    if (result.status != 200) {
-      logger.error('join user room error: ' + result.msg);
-    }
-  });
-
-  //如果上游服务器返回了当前房间列表,将该socket加入这些房间
-  if (Array.isArray(socket.handshake.rooms)) {
-    joinOrleaveRoomFn(socket, socket.handshake.rooms, true, function (result) {
-      if (result.status != 200) {
-        logger.error('join user room error: ' + result.msg);
-      }
-
-      delete socket.handshake.rooms;
-    });
+  //在房间加入完成之后,补发该客户端所在房间内未确认的消息(web/ios/android统一断线补拉)
+  try {
+    await catchupMessage(socket);
+  } catch (e) {
+    logger.error('catchupMessage socket: ' + socket.id + ' fail \n' + e);
   }
 
   //发送连接成功消息
@@ -275,26 +267,73 @@ async function updateClientInfo(socket) {
 }
 
 
-async function offlineMessage(socket) {
-  let msgIdList = await _redis.lrange(redis_a_u_m_l + socket.id, 0, config.android_unread_message_list_max_limit - 1);
+/* 连接成功并加入房间之后,补发该客户端在所在房间内、游标之后且尚未确认的消息(断线补拉) */
+async function catchupMessage(socket) {
+  //没有携带游标的连接视为不需要补拉(如全新设备首次连接)
+  if (typeof socket.handshake.lastMsgId !== 'number') return;
 
-  if (!msgIdList || (Array.isArray(msgIdList) && msgIdList.length <= 0)) return;
+  let cursor = socket.handshake.lastMsgId;
+  let platform = socket.handshake.platform;
+  let nspName = socket.nsp.name;
+  let adapter = socket.nsp.adapter;
 
-  let redisMulti = _redis.multi();
-  for (let i = 0; i < msgIdList.length; i++) {
-    redisMulti = redisMulti.hgetall(redis_p_m_i + msgIdList[i]);
+  let mapId = adapter && adapter.sids.get(socket.id);
+  if (!mapId || mapId.size <= 0) return;
+
+  //收集该客户端所在所有房间中,消息ID大于游标的候选消息
+  let candidates = [];
+  for (let room of mapId.keys()) {
+    let nspAndRoom = nspName + '_' + room;
+    let ids = await _redis.zrangebyscore(redis_r_m_l + '{' + nspAndRoom + '}', '(' + cursor, '+inf', 'LIMIT', 0, config.room_message_log_max_limit);
+    for (let k = 0; k < ids.length; k++) {
+      candidates.push({ id: ids[k], nspAndRoom: nspAndRoom });
+    }
+  }
+  if (candidates.length <= 0) return;
+
+  //按消息ID从新到旧排序,确保在超过单次上限时优先保留最新的消息
+  candidates.sort(function (a, b) { return b.id - a.id; });
+
+  let collected = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (collected.length >= config.catchup_message_max_limit) break;
+
+    let c = candidates[i];
+    //只补发该设备尚未确认的消息,确认集合是统计的唯一来源,这里只读不写,不影响ack统计
+    let ackKey = redis_p_a_s + platform + '_{' + c.nspAndRoom + '}_' + c.id;
+    let acked = await _redis.sismember(ackKey, socket.id);
+    if (acked) continue;
+
+    let msg = await _redis.hgetall(redis_p_m_i + c.id);
+    //消息已过期被清除,顺手把房间日志里残留的ID清理掉
+    if (!msg || !msg.id) {
+      await _redis.zrem(redis_r_m_l + '{' + c.nspAndRoom + '}', c.id);
+      continue;
+    }
+    try {
+      msg.pushData = JSON.parse(msg.pushData);
+    } catch (e) {
+      logger.error('catchup pushData parse err ' + e);
+    }
+    collected.push(msg);
   }
 
-  let multiResult = await redisMulti.exec();
+  if (collected.length <= 0) return;
 
-  let msgList = [];
-  for (let i = 0; i < multiResult.length; i++) {
-    let msg = multiResult[i][1];
-    msg.pushData = JSON.parse(msg.pushData);
-    msgList.push(msg);
-  }
+  //转为按消息ID从旧到新发送,符合客户端按序处理的预期
+  collected.reverse();
+  socket.emit('catchupMessage', collected);
+}
 
-  await _redis.del(redis_a_u_m_l + socket.id);
-
-  socket.emit('offlineMessage', msgList);
+/* 将基于回调的 joinOrleaveRoomFn 包装为 Promise,便于在连接流程中按序 await */
+function joinRoomsAsync(socket, rooms) {
+  return new Promise(function (resolve, reject) {
+    joinOrleaveRoomFn(socket, rooms, true, function (result) {
+      if (result.status != 200) {
+        reject(new Error(result.msg));
+      } else {
+        resolve();
+      }
+    });
+  });
 }
