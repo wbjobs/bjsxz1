@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "mocha 'test/**/*.test.js' --timeout 10000"
   },
   "author": "",
   "license": "ISC",
@@ -26,5 +26,10 @@
     "socket.io-client": "2.3.0",
     "socket.io-parser": "3.4.0",
     "yargs": "15.3.1"
+  },
+  "devDependencies": {
+    "chai": "4.3.7",
+    "ioredis-mock": "8.9.0",
+    "mocha": "10.2.0"
   }
 }
