@@ -116,6 +116,8 @@ function defaultConfig() {
 
     redis_room_transfer_channel: 'room_transfer',                             //客户端被动进入或者离开房间时会触发redis的订阅频道   
     redis_home_broadcast_channel: 'home_broadcast',                           //发送消息时触发redis的订阅频道
+    redis_transfer_record_prefix: 'transfer_record_',                           //迁移记录的前缀
+    transfer_record_ttl: 86400,                                                 //迁移记录的TTL(秒), 24小时后过期
     user_room_prefix: 'user_',                                                //用户类型的房间名前缀
     room_prefix: 'room_',                                                     //房间名前缀,只是做验证防止非法用户名，保持到redis时已经去除，作用不大
 
