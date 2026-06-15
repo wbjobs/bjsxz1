@@ -37,6 +37,11 @@ module.exports = function (router) {
   router.post('/api/auth/namespace/save', nspUpdate);
   router.post('/api/admin/clear-legacy-client', clearLegacyClient);
   router.get('/api/auth/namespace/current-message-stat', currentMessageStat);
+
+  router.post('/api/admin/namespace/drain', nspDrain);
+  router.post('/api/admin/namespace/set-offline', nspSetOffline);
+  router.post('/api/admin/namespace/set-online', nspSetOnline);
+  router.get('/api/admin/namespace/status/:key', nspStatus);
 }
 
 
@@ -140,4 +145,79 @@ async function clearLegacyClient(ctx, next) {
 
 async function currentMessageStat(ctx, next) {
   ctx.body = await reportOnlineService.currentMessageStat(ctx.state.namespace);
+}
+
+async function nspDrain(ctx, next) {
+  let body = ctx.request.body;
+  if (!body.namespace) ctx.throw(400, 'namespace is required');
+  if (!body.batch_size || body.batch_size < 1) ctx.throw(400, 'batch_size must be a positive number');
+  if (body.batch_interval === undefined || body.batch_interval < 0) ctx.throw(400, 'batch_interval must be a non-negative number');
+
+  let key = body.namespace;
+  if (key.indexOf('/') != 0) key = '/' + key;
+
+  ctx.body = await namespaceService.drain(key, body.batch_size, body.batch_interval);
+}
+
+async function nspSetOffline(ctx, next) {
+  let body = ctx.request.body;
+  if (!body.namespace) ctx.throw(400, 'namespace is required');
+
+  let key = body.namespace;
+  if (key.indexOf('/') != 0) key = '/' + key;
+
+  let nspData = namespaceService.data[key];
+  if (!nspData) ctx.throw(400, 'namespace not found');
+
+  let currentStatus = nspData.status || (nspData.offline === 'on' ? 'offline' : 'off');
+
+  // If force=true, allow from any state
+  if (body.force === true || body.force === 'true') {
+    await namespaceService.setStatus(key, 'offline');
+
+    ctx.body = {
+      status: 'offline',
+      force_disconnected: true,
+      message: 'namespace set to offline, socket nodes will force disconnect remaining connections'
+    };
+    return;
+  }
+
+  // Without force, only allow if currently draining
+  if (currentStatus !== 'draining') {
+    ctx.throw(409, 'namespace must be in draining status to set offline without force, current: ' + currentStatus);
+  }
+
+  // Check remaining connections
+  let status = await namespaceService.getStatus(key);
+  if (status.connected_remaining > 0) {
+    ctx.body = {
+      error: 'still have ' + status.connected_remaining + ' connections',
+      remaining: status.connected_remaining
+    };
+    return;
+  }
+
+  await namespaceService.setStatus(key, 'offline');
+  ctx.body = { status: 'offline', remaining: 0 };
+}
+
+async function nspSetOnline(ctx, next) {
+  let body = ctx.request.body;
+  if (!body.namespace) ctx.throw(400, 'namespace is required');
+
+  let key = body.namespace;
+  if (key.indexOf('/') != 0) key = '/' + key;
+
+  await namespaceService.setStatus(key, 'off');
+  ctx.body = { status: 'off', message: 'namespace restored to online' };
+}
+
+async function nspStatus(ctx, next) {
+  let key = ctx.params.key;
+  if (key.indexOf('/') != 0) key = '/' + key;
+
+  let status = await namespaceService.getStatus(key);
+
+  ctx.body = status;
 }
